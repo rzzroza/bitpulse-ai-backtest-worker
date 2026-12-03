@@ -190,34 +190,47 @@ function nextSearch(state, catalog, trials = MAX_TRIALS_PER_RUN) {
   const random = seededRandom(state.rngState || 0x42505431);
   const output = [];
   const stageStart = Number.isSafeInteger(state.stageTrials) ? state.stageTrials : 0;
+  const trialLimit = Math.min(MAX_TRIALS_PER_RUN, Number.isFinite(trials) ? Math.max(0, Math.floor(trials)) : 0);
   const quota = phase === 'single' ? catalog.length : phase === 'double' ? 512 : 1024;
+  const catalogIds = new Set(catalog.map((item) => item.id));
+  const singleCoverage = new Set((Array.isArray(state.singleCoverage) ? state.singleCoverage : []).filter((id) => catalogIds.has(id)));
+  if (phase === 'single' && stageStart === 0 && catalog.length > 0 && singleCoverage.size === catalog.length) singleCoverage.clear();
   let attempts = 0;
-  const attemptLimit = Math.max(100, trials * 100);
-  while (output.length < Math.min(trials, quota - stageStart) && attempts++ < attemptLimit) {
-    const candidate = createCandidate(phase, catalog, random);
+  const attemptLimit = Math.max(100, trialLimit * 100);
+  while (output.length < Math.min(trialLimit, quota - stageStart) && attempts++ < attemptLimit) {
+    let candidate;
+    if (phase === 'single') {
+      const remaining = catalog.filter((item) => !singleCoverage.has(item.id));
+      if (remaining.length) {
+        const item = remaining[Math.floor(random() * remaining.length)];
+        candidate = { family: 'single', id: item.id, config: { ...item.config } };
+      } else candidate = createCandidate(phase, catalog, random);
+    } else candidate = createCandidate(phase, catalog, random);
     if (!candidate) break;
     const key = stableHash(candidate);
     if (tested.has(key)) continue;
     tested.add(key);
     output.push(candidate);
+    if (phase === 'single') singleCoverage.add(candidate.id);
   }
   const rngState = random() * 0x100000000 >>> 0;
   let nextPhase = phase;
   let nextStageTrials = stageStart + output.length;
-  if (output.length === 0 || nextStageTrials >= quota) {
+  if (trialLimit > 0 && (output.length === 0 || nextStageTrials >= quota)) {
     nextPhase = phases[(phases.indexOf(phase) + 1) % phases.length];
     nextStageTrials = 0;
+    if (phase === 'triple') singleCoverage.clear();
   }
-  return { phase: nextPhase, stageTrials: nextStageTrials, candidates: output, testedKeys: [...tested].slice(-50000), rngState };
+  return { phase: nextPhase, stageTrials: nextStageTrials, candidates: output, testedKeys: [...tested].slice(-50000), singleCoverage: [...singleCoverage].sort(), rngState };
 }
 
-function publicSnapshot({ state, updatedAt = new Date().toISOString(), coverage = null, leaderboard = [], status = 'paused', note }) {
+function publicSnapshot({ state, updatedAt = new Date().toISOString(), coverage = null, leaderboard = [], status = 'paused', note, indicatorCount = null }) {
   return {
     schemaVersion: 1,
     status,
     updatedAt,
     coverage: coverage ? { symbol: SYMBOL, interval: INTERVAL, historyYears: Number(coverage.years.toFixed(3)), candles: coverage.candles.length, complete: true, testStart: new Date(coverage.start).toISOString(), testEnd: new Date(coverage.end).toISOString() } : null,
-    search: { stage: ['single', 'double', 'triple'].includes(state.phase) ? state.phase : 'single', trialsTested: state.totalTrials || 0, candidatesInStage: state.stageTrials || 0, seed: String(state.seed || 'bitpulse-v1') },
+    search: { stage: ['single', 'double', 'triple'].includes(state.phase) ? state.phase : 'single', trialsTested: state.totalTrials || 0, candidatesInStage: state.stageTrials || 0, seed: String(state.seed || 'bitpulse-v1'), ...(Number.isSafeInteger(indicatorCount) && indicatorCount >= 0 ? { availableIndicators: indicatorCount } : {}) },
     leaderboard: leaderboard.slice(0, 10).map((x, i) => ({ rank: i + 1, family: x.spec.family, name: x.name, returnPct: Number(x.returnPct.toFixed(4)), benchmarkPct: Number(x.benchmarkPct.toFixed(4)), maxDrawdownPct: Number(x.maxDrawdownPct.toFixed(4)), outOfSamplePct: Number(x.outOfSamplePct.toFixed(4)), trades: x.trades, score: Number(x.score.toFixed(4)) })),
     note: note || 'Eksplorasi hipotesis historis; ranking IS tidak membuktikan profit. Kandidat perlu ≥8 trade total, ≥4 IS, ≥2 OOS. OOS berulang bukan holdout murni. Biaya asumsi 0,10% fee + 0,05% slippage per sisi; Spot long-only; candle harian MEXC.',
   };

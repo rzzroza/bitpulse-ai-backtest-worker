@@ -11,15 +11,16 @@ async function main() {
   const stateFile = path.join(root, 'checkpoint.json');
   const publicFile = process.env.PUBLIC_SUMMARY_PATH || path.resolve('public/summary.json');
   const now = Date.now();
-  const state = await readJson(stateFile, { schemaVersion: 1, phase: 'single', seed: 'bitpulse-v1', rngState: 1112558641, totalTrials: 0, stageTrials: 0, testedKeys: [], leaderboard: [], candles: [] });
+  const state = await readJson(stateFile, { schemaVersion: 1, phase: 'single', seed: 'bitpulse-v3', rngState: 1112558643, totalTrials: 0, stageTrials: 0, testedKeys: [], singleCoverage: [], leaderboard: [], candles: [] });
   if (state.schemaVersion !== 1 || !Array.isArray(state.candles) || !Array.isArray(state.testedKeys) || !Array.isArray(state.leaderboard)) throw new Error('Format checkpoint privat tidak valid.');
-  if (state.methodologyVersion !== 2) {
+  if (state.methodologyVersion !== 3) {
     state.phase = 'single';
-    state.seed = 'bitpulse-v2';
-    state.rngState = 1112558642;
+    state.seed = 'bitpulse-v3';
+    state.rngState = 1112558643;
     state.totalTrials = 0;
     state.stageTrials = 0;
     state.testedKeys = [];
+    state.singleCoverage = [];
     state.leaderboard = [];
   }
 
@@ -55,19 +56,20 @@ async function main() {
   const leaderboard = [...bestByKey.values()].sort((a, b) => b.score - a.score || a.key.localeCompare(b.key)).slice(0, 10);
   const nextState = {
     schemaVersion: 1,
-    methodologyVersion: 2,
+    methodologyVersion: 3,
     phase: batch.phase,
     seed: state.seed || 'bitpulse-v1',
     rngState: batch.rngState,
     totalTrials: (state.totalTrials || 0) + completed,
     stageTrials: batch.stageTrials,
     testedKeys: batch.testedKeys,
+    singleCoverage: batch.singleCoverage,
     leaderboard,
     candles: history.candles,
     history: { start: history.start, end: history.end, years: history.years, fetchedAt: history.fetchedAt },
     lastRunAt: new Date(now).toISOString(),
   };
-  const snapshot = publicSnapshot({ state: nextState, coverage: history, leaderboard, status: 'running' });
+  const snapshot = publicSnapshot({ state: nextState, coverage: history, leaderboard, status: 'running', indicatorCount: catalog.length });
   // Fail closed if a public data object could accidentally contain private records.
   if (JSON.stringify(snapshot).includes('candles') && snapshot.candles) throw new Error('Pagar privasi summary gagal.');
   await fs.mkdir(path.dirname(publicFile), { recursive: true });

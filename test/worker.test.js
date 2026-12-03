@@ -61,10 +61,41 @@ test('seeded search is reproducible, unique per batch, and bounded', () => {
   assert.equal(a.candidates.length, 8);
   assert.equal(new Set(a.candidates.map(stableHash)).size, 8);
   assert.ok(a.testedKeys.length <= 50000);
-  assert.equal(nextSearch({ phase: 'triple', rngState: 9, testedKeys: [] }, catalog, 100).candidates.length, 100);
-  assert.equal(nextSearch({ phase: 'single', stageTrials: 127, rngState: 9, testedKeys: [] }, catalog, 16).phase, 'double');
+  assert.equal(nextSearch({ phase: 'triple', rngState: 9, testedKeys: [] }, catalog, 100).candidates.length, MAX_TRIALS_PER_RUN);
+  assert.equal(nextSearch({ phase: 'triple', rngState: 9, testedKeys: [] }, catalog, 0).phase, 'triple');
+  assert.equal(nextSearch({ phase: 'single', stageTrials: catalog.length - 1, rngState: 9, testedKeys: [] }, catalog, 16).phase, 'double');
   assert.equal(nextSearch({ phase: 'double', stageTrials: 511, rngState: 9, testedKeys: [] }, catalog, 16).phase, 'triple');
   assert.equal(nextSearch({ phase: 'triple', stageTrials: 1023, rngState: 9, testedKeys: [] }, catalog, 16).phase, 'single');
+});
+
+test('Single stage covers every supported runtime indicator before composing pairs', () => {
+  const modules = loadModules(sourceDir);
+  const catalog = candidateCatalog(modules.Strategy);
+  const supported = modules.Strategy.availableDefinitions().filter((definition) => definition.supported !== false);
+  const unsupported = modules.Strategy.availableDefinitions().filter((definition) => definition.supported === false);
+  assert.equal(catalog.length, supported.length);
+  assert.ok(unsupported.some((definition) => definition.id === 's-funding-rate-open-interest'));
+  assert.ok(unsupported.some((definition) => definition.id === 's-mvrv-z-score'));
+  for (const item of catalog) assert.equal(modules.Strategy.validateSpec(item).valid, true, item.id);
+
+  let state = { phase: 'single', stageTrials: 0, rngState: 9321, testedKeys: [], singleCoverage: [] };
+  const seen = [];
+  const seenCandidates = [];
+  let batches = 0;
+  while (state.phase === 'single' && batches++ < 20) {
+    const batch = nextSearch(state, catalog, 16);
+    seenCandidates.push(...batch.candidates);
+    seen.push(...batch.candidates.map((candidate) => candidate.id));
+    state = batch;
+  }
+  assert.equal(state.phase, 'double');
+  assert.equal(seen.length, catalog.length);
+  assert.deepEqual(new Set(seen), new Set(catalog.map((item) => item.id)));
+  assert.equal(new Set(seen).size, seen.length);
+  for (const candidate of seenCandidates) {
+    const definition = catalog.find((item) => item.id === candidate.id);
+    assert.deepEqual(candidate.config, definition.config, `${candidate.id} baseline must use defaults`);
+  }
 });
 
 test('strategy signals are causal and BitPulse runtime is used without future bars', () => {
@@ -79,8 +110,30 @@ test('strategy signals are causal and BitPulse runtime is used without future ba
   assert.ok(result && Number.isFinite(result.outOfSamplePct));
 });
 
+test('every supported indicator returns aligned, causal signals and a valid warm-up', () => {
+  const modules = loadModules(sourceDir);
+  const allCandles = candles(1900);
+  const prefixLength = 1700;
+  const prefix = allCandles.slice(0, prefixLength);
+  const definitions = modules.Strategy.availableDefinitions().filter((definition) => definition.supported !== false);
+  for (const definition of definitions) {
+    const spec = { family: 'single', id: definition.id, config: modules.Strategy.indicators.getDefaultConfig(definition.id) || {} };
+    assert.equal(modules.Strategy.validateSpec(spec).valid, true, definition.id);
+    const warmup = modules.Strategy.requiredWarmup(spec);
+    assert.ok(Number.isSafeInteger(warmup) && warmup >= 0 && warmup < prefixLength, `${definition.id}: warm-up ${warmup}`);
+    const fullSignals = modules.Strategy.calculateSignals(allCandles, spec);
+    const prefixSignals = modules.Strategy.calculateSignals(prefix, spec);
+    for (const key of ['enter', 'exit']) {
+      assert.equal(fullSignals[key].length, allCandles.length, `${definition.id}: ${key} full length`);
+      assert.equal(prefixSignals[key].length, prefixLength, `${definition.id}: ${key} prefix length`);
+      assert.ok(fullSignals[key].every((value) => typeof value === 'boolean'), `${definition.id}: ${key} values`);
+      assert.deepEqual(fullSignals[key].slice(0, prefixLength), prefixSignals[key], `${definition.id}: future bars changed ${key}`);
+    }
+  }
+});
+
 test('public snapshot strips spec, candle history, trade logs, and private state', () => {
-  const snapshot = publicSnapshot({ state: { phase: 'double', totalTrials: 2, stageTrials: 2, seed: 'x' }, coverage: { years: 5.2, candles: candles(1827), start, end: start + 1826 * 86400000 }, leaderboard: [{ spec: { secret: 'private' }, family: 'single', name: 'EMA', returnPct: 2, benchmarkPct: 5, maxDrawdownPct: 3, outOfSamplePct: -1, trades: 4, score: 0.1 }] });
+  const snapshot = publicSnapshot({ state: { phase: 'double', totalTrials: 2, stageTrials: 2, seed: 'x', singleCoverage: ['private-id'] }, coverage: { years: 5.2, candles: candles(1827), start, end: start + 1826 * 86400000 }, leaderboard: [{ spec: { secret: 'private' }, family: 'single', name: 'EMA', returnPct: 2, benchmarkPct: 5, maxDrawdownPct: 3, outOfSamplePct: -1, trades: 4, score: 0.1 }], indicatorCount: 72 });
   const text = JSON.stringify(snapshot);
   assert.equal(text.includes('secret'), false);
   assert.equal(snapshot.coverage.candles, 1827);
@@ -88,4 +141,6 @@ test('public snapshot strips spec, candle history, trade logs, and private state
   assert.equal(text.includes('tradeLog'), false);
   assert.equal(snapshot.leaderboard[0].rank, 1);
   assert.equal(snapshot.coverage.complete, true);
+  assert.equal(snapshot.search.availableIndicators, 72);
+  assert.equal(text.includes('singleCoverage'), false);
 });

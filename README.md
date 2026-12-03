@@ -8,9 +8,11 @@ Setiap eksekusi terjadwal berjalan serial pada GitHub-hosted standard runner. Wo
 
 Pencarian deterministik berbasis seed memakai parameter default dan variasi parameter tervalidasi. Tahap berjalan Single → Double → Triple, lalu berulang. Setiap siklus menguji paling banyak 16 strategi dan mengeluarkan paling banyak 8 request data; ada jeda minimal 1,1 detik antar-request. Jika sumber membatasi request, batch dihentikan tanpa menghasilkan kandidat baru.
 
+Katalog diambil langsung dari definisi BitPulse runtime: seluruh indikator OHLCV yang didukung (saat ini 72 definisi, termasuk wrapper/alias yang mungkin berbagi rumus) mendapat tepat satu baseline Single dengan konfigurasi default sebelum tahap Double. Definisi tidak valid atau `supported:false` dikecualikan. Funding Rate + Open Interest dan MVRV Z-Score tetap tidak diuji karena histori input point-in-time belum tersedia. Jumlah katalog ikut dicantumkan pada ringkasan publik; helper juga menolak batch di atas batas keras 16 trial.
+
 Data yang dipakai adalah BTCUSDT Spot MEXC timeframe 1d. Seluruh rentang lima tahun terakhir harus memuat candle lengkap, berurutan, valid, tanpa gap. Maksimal 500 candle per request. Candle yang belum selesai, rentang kurang lima tahun, halaman kosong, schema berubah, atau gap menyebabkan fail-closed. Batch berikutnya mengisi maksimal delapan request, lalu melanjutkan. Riwayat hanya disimpan pada repo privat.
 
-Checkpoint privat mencakup candle harian, cursor/seed pencarian, hash percobaan, dan leaderboard internal terbatas. Jangan menambahkan secret, trade-log personal, token, key, atau detail deploy ke checkpoint. Public `public/summary.json` hanya berisi metrik ringkas, coverage, label kandidat, seed, dan catatan metodologi. Jangan pernah mengunggah `private-state/data/checkpoint.json` ke repo worker publik.
+Checkpoint privat mencakup candle harian, cursor/seed pencarian, progres coverage indikator, hash percobaan, dan leaderboard internal terbatas. Jangan menambahkan secret, trade-log personal, token, key, atau detail deploy ke checkpoint. Public `public/summary.json` hanya berisi metrik ringkas, jumlah indikator tersedia, coverage, label kandidat, seed, dan catatan metodologi. Jangan pernah mengunggah `private-state/data/checkpoint.json` ke repo worker publik.
 
 ## Penilaian dan keterbatasan
 
