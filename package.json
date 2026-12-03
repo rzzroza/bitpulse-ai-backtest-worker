@@ -1,0 +1,8 @@
+{
+  "name": "bitpulse-ai-backtest-worker",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Bounded, serial hypothesis search for BitPulse. No live trading.",
+  "engines": { "node": ">=20" },
+  "scripts": { "test": "node --test test/*.test.js", "run": "node src/run.js" }
+}
