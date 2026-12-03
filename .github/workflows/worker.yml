@@ -1,0 +1,66 @@
+name: Bounded AI Backtest
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 3 * * *'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: bitpulse-ai-backtest-worker
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout worker
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+      - name: Checkout BitPulse calculation source
+        uses: actions/checkout@v4
+        with:
+          repository: rzzroza/BitPluse
+          ref: main
+          path: bitpulse-source
+          persist-credentials: false
+      - name: Checkout private checkpoint
+        uses: actions/checkout@v4
+        with:
+          repository: rzzroza/bitpulse-ai-backtest-state
+          ref: main
+          path: private-state
+          ssh-key: ${{ secrets.STATE_DEPLOY_KEY }}
+          persist-credentials: true
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Test worker
+        env:
+          BITPULSE_SOURCE_DIR: ${{ github.workspace }}/bitpulse-source/src
+        run: npm test
+      - name: Run bounded batch
+        env:
+          BITPULSE_SOURCE_DIR: ${{ github.workspace }}/bitpulse-source/src
+          WORKER_DATA_DIR: ${{ github.workspace }}/private-state/data
+          PUBLIC_SUMMARY_PATH: ${{ github.workspace }}/public/summary.json
+        run: npm run run
+      - name: Commit private checkpoint
+        working-directory: private-state
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add data/checkpoint.json
+          if git diff --cached --quiet; then echo 'No checkpoint change'; else git commit -m "chore: persist bounded backtest checkpoint"; git push origin HEAD:main; fi
+      - name: Publish validated public snapshot
+        run: |
+          node -e "const s=require('./public/summary.json'); if(s.schemaVersion!==1 || !['running','paused'].includes(s.status) || s.leaderboard.length>10) process.exit(1); if(s.leaderboard.length && (!s.coverage?.complete || s.coverage.historyYears<5)) process.exit(2)"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add public/summary.json
+          if git diff --cached --quiet; then echo 'No public snapshot change'; else git commit -m "chore: publish validated AI backtest summary"; git push origin HEAD:main; fi
