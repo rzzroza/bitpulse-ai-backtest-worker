@@ -247,14 +247,20 @@ function nextSearch(state, catalog, trials = MAX_TRIALS_PER_RUN, performance = [
 }
 
 function publicSnapshot({ state, updatedAt = new Date().toISOString(), coverage = null, leaderboard = [], status = 'paused', note, indicatorCount = null }) {
+  const stage = ['single', 'double', 'triple'].includes(state.phase) ? state.phase : 'single';
+  const stageLimit = stage === 'single'
+    ? (Number.isSafeInteger(indicatorCount) ? indicatorCount : null)
+    : stage === 'double' ? 512 : 1024;
   return {
     schemaVersion: 1,
     status,
     updatedAt,
     coverage: coverage ? { symbol: SYMBOL, interval: INTERVAL, historyYears: Number(coverage.years.toFixed(3)), candles: coverage.candles.length, complete: true, testStart: new Date(coverage.start).toISOString(), testEnd: new Date(coverage.end).toISOString() } : null,
-    search: { stage: ['single', 'double', 'triple'].includes(state.phase) ? state.phase : 'single', trialsTested: state.totalTrials || 0, candidatesInStage: state.stageTrials || 0, seed: String(state.seed || 'bitpulse-v1'), ...(Number.isSafeInteger(indicatorCount) && indicatorCount >= 0 ? { availableIndicators: indicatorCount } : {}) },
+    search: { stage, trialsTested: state.totalTrials || 0, candidatesInStage: state.stageTrials || 0, stageLimit, seed: String(state.seed || 'bitpulse-v1'), ...(Number.isSafeInteger(indicatorCount) && indicatorCount >= 0 ? { availableIndicators: indicatorCount } : {}) },
     leaderboard: leaderboard.slice(0, 10).map((x, i) => ({ rank: i + 1, family: x.spec.family, name: x.name, returnPct: Number(x.returnPct.toFixed(4)), benchmarkPct: Number(x.benchmarkPct.toFixed(4)), maxDrawdownPct: Number(x.maxDrawdownPct.toFixed(4)), outOfSamplePct: Number(x.outOfSamplePct.toFixed(4)), trades: x.trades, score: Number(x.score.toFixed(4)) })),
-    note: note || 'Eksplorasi hipotesis historis; ranking IS tidak membuktikan profit. Kandidat perlu ≥8 trade total, ≥4 IS, ≥2 OOS. OOS berulang bukan holdout murni. Biaya asumsi 0,10% fee + 0,05% slippage per sisi; Spot long-only; candle harian MEXC.',
+    note: note || (status === 'scheduled'
+      ? 'Batch selesai. Worker berjalan sesuai jadwal dan bukan proses kontinu; maksimal 16 kandidat diuji per batch. Eksplorasi hipotesis historis; ranking IS tidak membuktikan profit. OOS berulang bukan holdout murni.'
+      : 'Eksplorasi hipotesis historis; ranking IS tidak membuktikan profit. Kandidat perlu ≥8 trade total, ≥4 IS, ≥2 OOS. OOS berulang bukan holdout murni. Biaya asumsi 0,10% fee + 0,05% slippage per sisi; Spot long-only; candle harian MEXC.'),
   };
 }
 

@@ -59,7 +59,7 @@ jobs:
           if git diff --cached --quiet; then echo 'No checkpoint change'; else git commit -m "chore: persist bounded backtest checkpoint"; git push origin HEAD:main; fi
       - name: Publish validated public snapshot
         run: |
-          node -e "const s=require('./public/summary.json'); if(s.schemaVersion!==1 || !['running','paused'].includes(s.status) || s.leaderboard.length>10) process.exit(1); if(s.leaderboard.length && (!s.coverage?.complete || s.coverage.historyYears<5)) process.exit(2)"
+          node -e "const s=require('./public/summary.json'); if(s.schemaVersion!==1 || !['running','scheduled','paused'].includes(s.status) || s.leaderboard.length>10) process.exit(1); if(s.leaderboard.length && (!s.coverage?.complete || s.coverage.historyYears<5)) process.exit(2)"
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add public/summary.json

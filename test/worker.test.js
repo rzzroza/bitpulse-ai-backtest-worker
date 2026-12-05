@@ -170,7 +170,7 @@ test('every supported indicator returns aligned, causal signals and a valid warm
 });
 
 test('public snapshot strips spec, candle history, trade logs, and private state', () => {
-  const snapshot = publicSnapshot({ state: { phase: 'double', totalTrials: 2, stageTrials: 2, seed: 'x', singleCoverage: ['private-id'] }, coverage: { years: 5.2, candles: candles(1827), start, end: start + 1826 * 86400000 }, leaderboard: [{ spec: { secret: 'private' }, family: 'single', name: 'EMA', returnPct: 2, benchmarkPct: 5, maxDrawdownPct: 3, outOfSamplePct: -1, trades: 4, score: 0.1 }], indicatorCount: 72 });
+  const snapshot = publicSnapshot({ state: { phase: 'double', totalTrials: 72, stageTrials: 0, seed: 'x', singleCoverage: ['private-id'] }, coverage: { years: 5.2, candles: candles(1827), start, end: start + 1826 * 86400000 }, leaderboard: [{ spec: { secret: 'private' }, family: 'single', name: 'EMA', returnPct: 2, benchmarkPct: 5, maxDrawdownPct: 3, outOfSamplePct: -1, trades: 4, score: 0.1 }], indicatorCount: 72, status: 'scheduled' });
   const text = JSON.stringify(snapshot);
   assert.equal(text.includes('secret'), false);
   assert.equal(snapshot.coverage.candles, 1827);
@@ -179,5 +179,9 @@ test('public snapshot strips spec, candle history, trade logs, and private state
   assert.equal(snapshot.leaderboard[0].rank, 1);
   assert.equal(snapshot.coverage.complete, true);
   assert.equal(snapshot.search.availableIndicators, 72);
+  assert.equal(snapshot.search.stageLimit, 512);
+  assert.equal(snapshot.search.candidatesInStage, 0);
+  assert.equal(snapshot.status, 'scheduled');
+  assert.match(snapshot.note, /bukan proses kontinu/);
   assert.equal(text.includes('singleCoverage'), false);
 });

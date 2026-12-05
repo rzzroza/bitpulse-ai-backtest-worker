@@ -85,7 +85,14 @@ async function main() {
     history: { start: history.start, end: history.end, years: history.years, fetchedAt: history.fetchedAt },
     lastRunAt: new Date(now).toISOString(),
   };
-  const snapshot = publicSnapshot({ state: nextState, coverage: history, leaderboard, status: 'running', indicatorCount: catalog.length });
+  const snapshot = publicSnapshot({
+    state: nextState,
+    coverage: history,
+    leaderboard,
+    status: 'scheduled',
+    indicatorCount: catalog.length,
+    note: 'Batch selesai. Worker tidak berjalan terus-menerus; maksimal 16 kandidat diuji per batch, dengan jadwal otomatis harian sekitar 03:17 UTC yang dapat tertunda.',
+  });
   // Fail closed if a public data object could accidentally contain private records.
   if (JSON.stringify(snapshot).includes('candles') && snapshot.candles) throw new Error('Pagar privasi summary gagal.');
   await fs.mkdir(path.dirname(publicFile), { recursive: true });
