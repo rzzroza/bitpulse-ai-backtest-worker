@@ -63,6 +63,30 @@ class AnalysisTests(unittest.TestCase):
         self.assertNotIn("spec", encoded)
         self.assertEqual(payload["data"]["candidates"][0]["netReturnPct"], 12.5)
 
+    def test_v3_input_uses_only_candidates_from_complete_timeframes(self):
+        value = {
+            "schemaVersion": 3,
+            "status": "scheduled",
+            "updatedAt": "2026-12-06T03:00:00.000Z",
+            "series": [
+                {"interval": "15m", "complete": False, "historyYears": 1.2, "candles": 40000},
+                {"interval": "1d", "complete": True, "historyYears": 5.1, "candles": 1860},
+            ],
+            "search": {"stage": "double", "trialsTested": 400},
+            "leaderboard": [
+                {"rank": 1, "name": "EMA intraday", "family": "single", "interval": "15m", "returnPct": 99, "benchmarkPct": 20, "maxDrawdownPct": 40, "outOfSamplePct": -10, "trades": 30, "score": 4},
+                {"rank": 2, "name": "EMA daily", "family": "single", "interval": "1d", "returnPct": 12.5, "benchmarkPct": 20, "maxDrawdownPct": 8.2, "outOfSamplePct": -2, "trades": 22, "score": 3},
+            ],
+            "note": "summary",
+        }
+        analysis.SUMMARY_PATH.write_text(json.dumps(value), encoding="utf-8")
+        updated, payload = analysis.read_input()
+        self.assertEqual(updated, value["updatedAt"])
+        self.assertEqual([row["strategy"] for row in payload["data"]["candidates"]], ["EMA daily"])
+        self.assertEqual(payload["data"]["candidates"][0]["timeframe"], "1d")
+        self.assertEqual(payload["data"]["series"][0]["interval"], "1d")
+        self.assertNotIn("EMA intraday", json.dumps(payload))
+
     def test_refuses_incomplete_coverage_or_missing_candidates(self):
         value = snapshot()
         value["coverage"]["complete"] = False

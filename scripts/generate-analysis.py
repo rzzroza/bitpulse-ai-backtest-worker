@@ -39,27 +39,44 @@ SCHEMA = {
 
 def read_input():
     value = json.loads(SUMMARY_PATH.read_text(encoding="utf-8"))
-    if (
-        not isinstance(value, dict)
-        or value.get("schemaVersion") != 1
-        or value.get("status") not in {"running", "paused"}
-        or not isinstance(value.get("updatedAt"), str)
-        or not isinstance(value.get("coverage"), dict)
-        or value["coverage"].get("complete") is not True
-        or value["coverage"].get("historyYears", 0) < 5
-        or not isinstance(value.get("leaderboard"), list)
-        or not value["leaderboard"]
-    ):
+    if not isinstance(value, dict) or value.get("schemaVersion") not in {1, 3}:
+        raise ValueError("Skema snapshot public tidak didukung.")
+    if value.get("status") not in {"running", "scheduled", "paused"} or not isinstance(value.get("updatedAt"), str):
         raise ValueError("Snapshot public belum valid atau belum memiliki kandidat teruji.")
 
+    if value["schemaVersion"] == 1:
+        coverage = value.get("coverage")
+        if (
+            not isinstance(coverage, dict)
+            or coverage.get("complete") is not True
+            or coverage.get("historyYears", 0) < 5
+            or not isinstance(value.get("leaderboard"), list)
+            or not value["leaderboard"]
+        ):
+            raise ValueError("Snapshot public belum valid atau belum memiliki kandidat teruji.")
+        candidates = value["leaderboard"][:10]
+        series = [{"interval": coverage.get("interval"), "historyYears": coverage.get("historyYears"), "candles": coverage.get("candles"), "complete": True}]
+    else:
+        series = [
+            {"interval": item.get("interval"), "historyYears": item.get("historyYears"), "candles": item.get("candles"), "complete": item.get("complete") is True}
+            for item in value.get("series", [])
+            if isinstance(item, dict) and item.get("complete") is True and isinstance(item.get("historyYears"), (int, float)) and item["historyYears"] >= 5
+        ]
+        complete_intervals = {item["interval"] for item in series}
+        candidates = [row for row in value.get("leaderboard", []) if isinstance(row, dict) and row.get("interval") in complete_intervals][:10]
+        if not candidates:
+            raise ValueError("Belum ada kandidat tervalidasi pada timeframe dengan histori lengkap lima tahun.")
+        coverage = {"symbol": "BTCUSDT", "interval": ",".join(sorted(complete_intervals)), "historyYears": min(item["historyYears"] for item in series), "candles": sum(item["candles"] or 0 for item in series), "complete": True}
+
     selected = []
-    for row in value["leaderboard"][:10]:
+    for row in candidates:
         if not isinstance(row, dict):
             continue
         fields = {
             "rank": row.get("rank"),
             "strategy": str(row.get("name", ""))[:180],
             "composition": row.get("family"),
+            "timeframe": row.get("interval", coverage.get("interval")),
             "netReturnPct": row.get("returnPct"),
             "buyHoldReturnPct": row.get("benchmarkPct"),
             "maxDrawdownPct": row.get("maxDrawdownPct"),
@@ -76,7 +93,6 @@ def read_input():
     if not selected:
         raise ValueError("Leaderboard tidak memuat metrik kandidat valid.")
 
-    coverage = value["coverage"]
     payload = {
         "asOf": value["updatedAt"],
         "data": {
@@ -89,6 +105,7 @@ def read_input():
             "phase": value.get("search", {}).get("stage"),
             "candidates": selected,
             "methodologyNote": str(value.get("note", ""))[:240],
+            "series": series,
         },
     }
     return value["updatedAt"], payload
@@ -170,16 +187,17 @@ def build_report_content(payload, experiment_codes):
     candidates = payload["data"]["candidates"]
     leader = max(candidates, key=lambda row: row["inSampleScore"])
     strategy = leader["strategy"]
+    timeframe = leader.get("timeframe") or "timeframe tidak tercatat"
     return_pct = leader["netReturnPct"]
     benchmark_pct = leader["buyHoldReturnPct"]
     drawdown = leader["maxDrawdownPct"]
     oos = leader["outOfSampleReturnPct"]
     summary = (
-        f"Kandidat dengan skor in-sample tertinggi dalam snapshot ini adalah {strategy}. "
+        f"Kandidat dengan skor in-sample tertinggi dalam snapshot ini adalah {strategy} pada {timeframe}. "
         f"Pada rentang bersama, return bersihnya {return_pct:.2f}% dan Buy & Hold {benchmark_pct:.2f}%."
     )
     observations = [
-        f"{strategy}: return bersih {return_pct:.2f}% dibanding Buy & Hold {benchmark_pct:.2f}% pada rentang yang sama.",
+        f"{strategy} ({timeframe}): return bersih {return_pct:.2f}% dibanding Buy & Hold {benchmark_pct:.2f}% pada rentang yang sama.",
         f"Kandidat yang sama mencatat max drawdown {drawdown:.2f}% dan return OOS {oos:.2f}%; OOS dipantau berulang, bukan holdout independen.",
     ]
     experiments = [EXPERIMENT_TEXT[code].format(strategy=strategy) for code in experiment_codes]

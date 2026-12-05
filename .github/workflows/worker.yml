@@ -55,11 +55,11 @@ jobs:
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add data/checkpoint.json
+          git add data
           if git diff --cached --quiet; then echo 'No checkpoint change'; else git commit -m "chore: persist bounded backtest checkpoint"; git push origin HEAD:main; fi
       - name: Publish validated public snapshot
         run: |
-          node -e "const s=require('./public/summary.json'); if(s.schemaVersion!==1 || !['running','scheduled','paused'].includes(s.status) || s.leaderboard.length>10) process.exit(1); if(s.leaderboard.length && (!s.coverage?.complete || s.coverage.historyYears<5)) process.exit(2)"
+          node -e "const s=require('./public/summary.json'); if(![1,3].includes(s.schemaVersion) || !['running','scheduled','paused'].includes(s.status) || s.leaderboard.length>10) process.exit(1); if(s.schemaVersion===1 && s.leaderboard.length && (!s.coverage?.complete || s.coverage.historyYears<5)) process.exit(2); if(s.schemaVersion===3 && (!Array.isArray(s.series) || s.series.length!==4 || s.series.some(x=>!['15m','1h','4h','1d'].includes(x.interval)))) process.exit(2)"
           node <<'NODE'
           const fs = require('fs');
           const index = JSON.parse(fs.readFileSync('public/trials/index.json'));
@@ -68,11 +68,12 @@ jobs:
             const file = batch.file.startsWith('trials/') ? batch.file.slice('trials/'.length) : batch.file;
             if (!/^[a-zA-Z0-9_-]+\.json$/.test(file)) process.exit(1);
             const payload = JSON.parse(fs.readFileSync(`public/trials/${file}`));
-            if (payload.schemaVersion !== 1 || payload.batchId !== batch.batchId || payload.candidateCount !== payload.candidates.length || payload.qualifiedCount !== payload.candidates.filter((candidate) => candidate.status === 'qualified').length || payload.candidates.some((candidate) => Object.keys(candidate).sort().join(',') !== 'benchmarkPct,configuration,family,id,maxDrawdownPct,name,outOfSamplePct,reason,returnPct,score,status,trades' || !/^[a-f0-9]{64}$/.test(candidate.id) || !['qualified','below_minimum_trades','not_computable'].includes(candidate.status))) process.exit(2);
+            if (payload.schemaVersion !== 1 || payload.batchId !== batch.batchId || payload.candidateCount !== payload.candidates.length || payload.qualifiedCount !== payload.candidates.filter((candidate) => candidate.status === 'qualified').length || payload.candidates.some((candidate) => !['benchmarkPct,configuration,family,id,maxDrawdownPct,name,outOfSamplePct,reason,returnPct,score,status,trades','benchmarkPct,configuration,family,id,interval,maxDrawdownPct,name,outOfSamplePct,reason,returnPct,score,status,trades'].includes(Object.keys(candidate).sort().join(',')) || !/^[a-f0-9]{64}$/.test(candidate.id) || !['qualified','below_minimum_trades','not_computable'].includes(candidate.status) || (candidate.interval !== undefined && !['15m','1h','4h','1d'].includes(candidate.interval)) || (batch.interval && candidate.interval !== batch.interval))) process.exit(2);
           }
           NODE
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add public/summary.json
           git add public/trials/*.json
+          git add public/trials/index.json
           if git diff --cached --quiet; then echo 'No public snapshot change'; else git commit -m "chore: publish validated AI backtest summary"; git push origin HEAD:main; fi
