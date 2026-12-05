@@ -40,7 +40,12 @@ async function main() {
   const modules = loadModules(process.env.BITPULSE_SOURCE_DIR);
   const catalog = candidateCatalog(modules.Strategy);
   const batch = nextSearch({ ...state, phase: state.phase }, catalog, MAX_TRIALS_PER_RUN, state.performance || []);
-  const records = [...state.leaderboard];
+  // Refresh retained candidates so a benchmark-methodology change cannot leave mixed periods in the public leaderboard.
+  const records = state.leaderboard.flatMap((item) => {
+    if (!item || !item.spec) return [];
+    const refreshed = evaluateCandidate(modules, history.candles, item.spec);
+    return refreshed ? [refreshed] : [];
+  });
   const performance = Array.isArray(state.performance) ? state.performance.map((x) => ({ ...x })) : [];
   let completed = 0;
   for (const spec of batch.candidates) {
