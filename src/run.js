@@ -58,15 +58,20 @@ async function main() {
   const indexFile = path.join(trialsDir, 'index.json');
   const priorIndex = await readJson(indexFile, { schemaVersion: 1, updatedAt: createdAt, totalCandidates: 0, batches: [] });
   if (priorIndex.schemaVersion !== 1 || !Array.isArray(priorIndex.batches)) throw new Error('Format public/trials/index.json tidak valid.');
+  const priorBatches = priorIndex.batches.map((item) => ({
+    ...item,
+    file: typeof item.file === 'string' && item.file.startsWith('trials/') ? item.file : `trials/${item.file}`,
+  }));
   const archiveTimestamp = createdAt.replace(/[:.]/g, '-');
   const batchId = `${archiveTimestamp}-${crypto.createHash('sha256').update(`${createdAt}:${process.pid}:${crypto.randomBytes(8).toString('hex')}`).digest('hex').slice(0, 10)}`;
   const timestampFile = `${archiveTimestamp}.json`;
-  const file = priorIndex.batches.some((x) => x.file === timestampFile) ? `${archiveTimestamp}-${batchId.slice(-10)}.json` : timestampFile;
+  const file = priorBatches.some((x) => x.file === `trials/${timestampFile}`) ? `${archiveTimestamp}-${batchId.slice(-10)}.json` : timestampFile;
+  const archiveFile = `trials/${file}`;
   const qualifiedCount = candidateRecords.filter((x) => x.status === 'qualified').length;
   const publicBatch = { schemaVersion: 1, batchId, createdAt, stage: initialPhase, candidateCount: candidateRecords.length, qualifiedCount, candidates: candidateRecords };
-  const entry = { batchId, file, createdAt, stage: initialPhase, candidateCount: candidateRecords.length, qualifiedCount };
-  if (priorIndex.batches.some((x) => x.batchId === batchId) || priorIndex.batches.some((x) => x.file === file)) throw new Error('Batch ID/file collision; refusing to overwrite public trial archive.');
-  const nextIndex = { schemaVersion: 1, updatedAt: createdAt, totalCandidates: priorIndex.totalCandidates + candidateRecords.length, batches: [...priorIndex.batches, entry] };
+  const entry = { batchId, file: archiveFile, createdAt, stage: initialPhase, candidateCount: candidateRecords.length, qualifiedCount };
+  if (priorBatches.some((x) => x.batchId === batchId) || priorBatches.some((x) => x.file === archiveFile)) throw new Error('Batch ID/file collision; refusing to overwrite public trial archive.');
+  const nextIndex = { schemaVersion: 1, updatedAt: createdAt, totalCandidates: priorIndex.totalCandidates + candidateRecords.length, batches: [...priorBatches, entry] };
   await writeJsonAtomic(path.join(trialsDir, file), publicBatch);
   await writeJsonAtomic(indexFile, nextIndex);
   await writeJsonAtomic(stateFile, nextState);
