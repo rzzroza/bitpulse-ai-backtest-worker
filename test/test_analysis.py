@@ -92,24 +92,20 @@ class AnalysisTests(unittest.TestCase):
         analysis.SUMMARY_PATH.write_text(json.dumps(value), encoding="utf-8")
         self.assertTrue(analysis.needs_update())
 
-    def test_rejects_invalid_or_overlong_model_fields(self):
-        self.assertIsNone(analysis.bounded("  ", 50))
-        self.assertIsNone(analysis.bounded_list(["good", " "], 3, 300))
-        self.assertIsNone(analysis.bounded_list(["a", "b", "c", "d"], 3, 300))
-        self.assertEqual(analysis.bounded("x" * 600, 500), "x" * 500)
+    def test_factual_report_pairs_metrics_from_same_candidate(self):
+        _, payload = analysis.read_input()
+        report = analysis.build_report_content(payload, ["robustness"])
+        self.assertIn("EMA 50", report["summary"])
+        self.assertIn("12.50%", report["summary"])
+        self.assertIn("20.00%", report["summary"])
+        self.assertIn("8.20%", report["observations"][1])
+        self.assertIn("-2.00%", report["observations"][1])
+        self.assertIn("Uji EMA 50", report["nextExperiments"][0])
+        self.assertIn("bukan optimum universal", report["caution"])
 
-    def test_model_prompt_sends_bounded_data_and_accepts_only_structured_json(self):
+    def test_model_selects_only_allowlisted_experiment_codes(self):
         response_body = json.dumps(
-            {
-                "response": json.dumps(
-                    {
-                        "summary": "Benchmark unggul pada periode ini.",
-                        "observations": ["Return strategi di bawah benchmark."],
-                        "nextExperiments": ["Uji periode lain."],
-                        "caution": "Bukan jaminan hasil mendatang.",
-                    }
-                )
-            }
+            {"response": json.dumps({"experimentCodes": ["robustness", "benchmark"]})}
         ).encode()
 
         class Response(io.BytesIO):
@@ -119,26 +115,19 @@ class AnalysisTests(unittest.TestCase):
             def __exit__(self, *_args):
                 self.close()
 
-        with patch.object(analysis.urllib.request, "urlopen", return_value=Response(response_body)) as urlopen:
+        with patch.object(
+            analysis.urllib.request, "urlopen", return_value=Response(response_body)
+        ) as urlopen:
             result = analysis.get_completion({"data": "public only"})
         request = urlopen.call_args.args[0]
         body = json.loads(request.data)
         self.assertEqual(body["model"], "qwen3:0.6b")
-        self.assertEqual(body["format"]["type"], "object")
-        self.assertEqual(result["observations"], ["Return strategi di bawah benchmark."])
+        self.assertFalse(body["format"]["additionalProperties"])
+        self.assertEqual(result, ["robustness", "benchmark"])
 
     def test_retries_once_when_model_returns_truncated_json(self):
         valid = json.dumps(
-            {
-                "response": json.dumps(
-                    {
-                        "summary": "Benchmark unggul pada periode ini.",
-                        "observations": ["Return strategi di bawah benchmark."],
-                        "nextExperiments": ["Uji periode lain."],
-                        "caution": "Bukan jaminan hasil mendatang.",
-                    }
-                )
-            }
+            {"response": json.dumps({"experimentCodes": ["cost_sensitivity"]})}
         ).encode()
 
         class Response(io.BytesIO):
@@ -151,14 +140,16 @@ class AnalysisTests(unittest.TestCase):
         with patch.object(
             analysis.urllib.request,
             "urlopen",
-            side_effect=[Response(json.dumps({"response": '{"summary":"cut'}).encode()), Response(valid)],
+            side_effect=[
+                Response(json.dumps({"response": '{"experimentCodes":["cost'}).encode()),
+                Response(valid),
+            ],
         ) as urlopen:
             result = analysis.get_completion({"data": "public only"})
         self.assertEqual(urlopen.call_count, 2)
         second_body = json.loads(urlopen.call_args_list[1].args[0].data)
         self.assertEqual(second_body["options"]["num_predict"], 720)
-        self.assertFalse(second_body["format"]["additionalProperties"])
-        self.assertEqual(result["summary"], "Benchmark unggul pada periode ini.")
+        self.assertEqual(result, ["cost_sensitivity"])
 
 
 if __name__ == "__main__":

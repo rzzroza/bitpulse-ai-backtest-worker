@@ -16,7 +16,7 @@ Checkpoint privat mencakup candle harian, cursor/seed pencarian, progres coverag
 
 ## Penilaian dan keterbatasan
 
-Sinyal dihitung memakai BitPulse runtime dan bar historis selesai; fill menggunakan open candle berikutnya, dengan fee 0,10% dan slippage 0,05% pada tiap sisi. Strategi Spot long-only, tanpa leverage, funding, pajak, spread aktual, dampak ukuran order, maupun jaminan likuiditas. Harga benchmark buy-and-hold menanggung biaya model yang sama.
+Sinyal dihitung memakai BitPulse runtime dan bar historis selesai; fill menggunakan open candle berikutnya, dengan fee 0,10% dan slippage 0,05% pada tiap sisi. Strategi Spot long-only, tanpa leverage, funding, pajak, spread aktual, dampak ukuran order, maupun jaminan likuiditas. Benchmark buy-and-hold menanggung biaya model yang sama dan memakai tanggal awal coverage bersama untuk semua kandidat, bukan indeks warm-up tiap indikator.
 
 Sampel kronologis dipisah 60/40. Ranking batch menggunakan in-sample net return dikurangi 0,5×maximum drawdown. Out-of-sample ditampilkan sebagai diagnostik, bukan objective optimizer; karena pencarian berulang melihat periode validasi yang sama, nilai itu bukan holdout murni dan rentan multiple-testing/overfitting. Pembobotan adaptif menggunakan skor in-sample; ia bukan pembelajaran online yang membuktikan strategi terbaik untuk masa depan. Tidak ada klaim optimum global, kestabilan masa depan, atau profit terjamin. Metrik ini hanya penyaringan hipotesis.
 
@@ -24,7 +24,7 @@ Sampel kronologis dipisah 60/40. Ranking batch menggunakan in-sample net return 
 
 Workflow `Scheduled AI Backtest Analysis` berjalan setelah `Bounded AI Backtest` berhasil dan memiliki jadwal harian cadangan. Jika snapshot baru memuat coverage lengkap minimal lima tahun dan kandidat tervalidasi, workflow menjalankan Ollama lokal pada GitHub-hosted standard runner CPU dengan model `qwen3:0.6b` (tag sekitar 523 MB). Model weights dilisensikan Apache-2.0 dan mendukung banyak bahasa. Runner repositori publik standar gratis menurut kebijakan GitHub saat ini; tetap ada batas durasi/resource. Jika inference, unduhan model, atau publikasi gagal, workflow gagal tertutup dan laporan terakhir tidak ditimpa.
 
-Input model disaring ke tanggal snapshot, BTCUSDT Spot 1d, metrik ringkas leaderboard, serta catatan metodologi yang sudah publik. Candle, strategy config, trade log, secret, dan checkpoint privat tidak dikirim. Keluaran dibatasi ke JSON schema lalu divalidasi panjang dan tipe sebelum dipublikasikan sebagai `public/ai-analysis.json`. Laporan adalah narasi model kecil, dapat keliru, dan bukan rekomendasi strategi atau order. Proses **tidak** melakukan chat interaktif; halaman hanya membaca laporan terakhir beserta waktu data yang dianalisis.
+Input model disaring ke tanggal snapshot, BTCUSDT Spot 1d, metrik ringkas leaderboard, serta catatan metodologi yang sudah publik. Candle, strategy config, trade log, secret, dan checkpoint privat tidak dikirim. Model hanya memilih kode eksperimen dari enum tertutup; model tidak menulis angka/temuan bebas. Ringkasan dan observasi dibentuk deterministik dari satu baris kandidat agar angka return, benchmark, drawdown dan OOS tidak tercampur lintas strategi. Keluaran lalu divalidasi dan dipublikasikan sebagai `public/ai-analysis.json`. Pilihan eksperimen AI adalah saran untuk diuji, bukan rekomendasi strategi atau order. Proses **tidak** melakukan chat interaktif; halaman hanya membaca laporan terakhir beserta waktu data yang dianalisis.
 
 ## Setup Actions satu kali
 

@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const {
   YEAR_MS, MAX_REQUESTS_PER_RUN, MAX_TRIALS_PER_RUN, validateCandle, validateCoverage,
   acquireHistory, seededRandom, stableHash, loadModules, candidateCatalog, nextSearch,
-  publicSnapshot, evaluateCandidate,
+  publicSnapshot, evaluateCandidate, backtestRange,
 } = require('../src/worker.js');
 const sourceDir = process.env.BITPULSE_SOURCE_DIR || '../../BitPluse/src';
 const start = Date.UTC(2018, 0, 1);
@@ -135,6 +135,16 @@ test('strategy signals are causal and BitPulse runtime is used without future ba
   assert.deepEqual(actual.exit.slice(0, 400), expected.exit);
   const result = evaluateCandidate(modules, full, spec);
   assert.ok(result && Number.isFinite(result.outOfSamplePct));
+});
+
+test('Buy & Hold benchmark uses the same start date for strategies with different warm-ups', () => {
+  const series = candles(30);
+  const Strategy = { calculateSignals: (input) => ({ enter: Array(input.length).fill(false), exit: Array(input.length).fill(false) }) };
+  const common = { Strategy, Report: {}, Engine: {}, candles: series, spec: {}, endExclusive: series.length, benchmarkStartIndex: 0 };
+  const shortWarmup = backtestRange({ ...common, startIndex: 3 });
+  const longWarmup = backtestRange({ ...common, startIndex: 12 });
+  assert.equal(shortWarmup.benchmarkPct, longWarmup.benchmarkPct);
+  assert.equal(shortWarmup.returnPct, longWarmup.returnPct);
 });
 
 test('every supported indicator returns aligned, causal signals and a valid warm-up', () => {

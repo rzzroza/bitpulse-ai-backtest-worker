@@ -160,7 +160,7 @@ function weightedItem(items, random, performance) {
   return items.at(-1);
 }
 
-function backtestRange({ Strategy, Report, Engine, candles, spec, startIndex, endExclusive, feePct = 0.1, slippagePct = 0.05 }) {
+function backtestRange({ Strategy, Report, Engine, candles, spec, startIndex, endExclusive, benchmarkStartIndex = startIndex, feePct = 0.1, slippagePct = 0.05 }) {
   const signals = Strategy.calculateSignals(candles, spec);
   let cash = 10000, quantity = 0, position = null, peak = cash, maxDrawdown = 0, trades = 0;
   const fee = feePct / 100, slippage = slippagePct / 100;
@@ -182,7 +182,7 @@ function backtestRange({ Strategy, Report, Engine, candles, spec, startIndex, en
     cash = Report.closePosition(position, { time: last.closeTime, price: last.close, feeRate: fee, slippageRate: slippage, reason: 'period_end' }).proceeds;
     trades++;
   }
-  const first = candles[startIndex];
+  const first = candles[benchmarkStartIndex];
   const bhQty = 10000 / (first.open * (1 + slippage) * (1 + fee));
   const benchmark = (bhQty * last.close * (1 - slippage) * (1 - fee) / 10000 - 1) * 100;
   return { returnPct: (cash / 10000 - 1) * 100, benchmarkPct: benchmark, maxDrawdownPct: maxDrawdown * 100, trades };
@@ -197,7 +197,7 @@ function evaluateCandidate(modules, candles, spec) {
   if (split < minimum || candles.length - split < minimum) return null;
   const is = backtestRange({ Strategy, Report, Engine, candles, spec, startIndex: warmup, endExclusive: split });
   const oos = backtestRange({ Strategy, Report, Engine, candles, spec, startIndex: split, endExclusive: candles.length });
-  const full = backtestRange({ Strategy, Report, Engine, candles, spec, startIndex: warmup, endExclusive: candles.length });
+  const full = backtestRange({ Strategy, Report, Engine, candles, spec, startIndex: warmup, endExclusive: candles.length, benchmarkStartIndex: 0 });
   // Do not publish tiny-sample hypotheses as ranked candidates.
   if (full.trades < 8 || is.trades < 4 || oos.trades < 2) return null;
   const score = is.returnPct - 0.5 * is.maxDrawdownPct;
