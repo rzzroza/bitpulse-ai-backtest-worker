@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SUMMARY_PATH = ROOT / "public" / "summary.json"
 REPORT_PATH = ROOT / "public" / "ai-analysis.json"
 MODEL = "qwen3:0.6b"
+MODEL_REQUEST_TIMEOUT_SECONDS = 300
 EXPERIMENT_TEXT = {
     "robustness": "Uji {strategy} pada jendela waktu baru yang tidak dipakai pencarian, dengan tanggal awal dan aturan biaya yang konsisten.",
     "cost_sensitivity": "Uji sensitivitas fee dan slippage untuk {strategy}; bandingkan perubahan return bersih dan drawdown.",
@@ -145,18 +146,18 @@ def get_completion(payload):
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(request, timeout=720) as response:
-            result = json.loads(response.read(2 * 1024 * 1024).decode("utf-8"))
-        if not isinstance(result.get("response"), str):
-            raise ValueError("Model tidak mengembalikan pilihan eksperimen.")
         try:
+            with urllib.request.urlopen(request, timeout=MODEL_REQUEST_TIMEOUT_SECONDS) as response:
+                result = json.loads(response.read(2 * 1024 * 1024).decode("utf-8"))
+            if not isinstance(result, dict) or not isinstance(result.get("response"), str):
+                raise ValueError("Model tidak mengembalikan pilihan eksperimen.")
             content = json.loads(result["response"])
+            if not isinstance(content, dict):
+                raise ValueError("Struktur keluaran model bukan objek JSON.")
             break
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, ValueError):
             if attempt == 1:
                 raise ValueError("Model gagal menghasilkan JSON valid setelah satu percobaan ulang.")
-    if not isinstance(content, dict):
-        raise ValueError("Struktur keluaran model bukan objek JSON.")
     codes = content.get("experimentCodes")
     if not isinstance(codes, list) or not 1 <= len(codes) <= 3:
         raise ValueError("Model tidak memilih jumlah eksperimen yang diizinkan.")

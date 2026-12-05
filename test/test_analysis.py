@@ -119,6 +119,10 @@ class AnalysisTests(unittest.TestCase):
             analysis.urllib.request, "urlopen", return_value=Response(response_body)
         ) as urlopen:
             result = analysis.get_completion({"data": "public only"})
+        self.assertEqual(
+            urlopen.call_args.kwargs["timeout"], analysis.MODEL_REQUEST_TIMEOUT_SECONDS
+        )
+        self.assertLessEqual(analysis.MODEL_REQUEST_TIMEOUT_SECONDS * 2, 600)
         request = urlopen.call_args.args[0]
         body = json.loads(request.data)
         self.assertEqual(body["model"], "qwen3:0.6b")
@@ -150,6 +154,43 @@ class AnalysisTests(unittest.TestCase):
         second_body = json.loads(urlopen.call_args_list[1].args[0].data)
         self.assertEqual(second_body["options"]["num_predict"], 720)
         self.assertEqual(result, ["cost_sensitivity"])
+
+    def test_retries_when_ollama_envelope_is_not_an_object(self):
+        valid = json.dumps(
+            {"response": json.dumps({"experimentCodes": ["benchmark"]})}
+        ).encode()
+
+        class Response(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                self.close()
+
+        with patch.object(
+            analysis.urllib.request,
+            "urlopen",
+            side_effect=[Response(b"[]"), Response(valid)],
+        ) as urlopen:
+            result = analysis.get_completion({"data": "public only"})
+        self.assertEqual(urlopen.call_count, 2)
+        self.assertEqual(result, ["benchmark"])
+
+    def test_invalid_final_ollama_envelope_fails_with_value_error(self):
+        class Response(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                self.close()
+
+        with patch.object(
+            analysis.urllib.request,
+            "urlopen",
+            return_value=Response(b"null"),
+        ):
+            with self.assertRaisesRegex(ValueError, "setelah satu percobaan ulang"):
+                analysis.get_completion({"data": "public only"})
 
 
 if __name__ == "__main__":
