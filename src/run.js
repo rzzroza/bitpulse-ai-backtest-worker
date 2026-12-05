@@ -39,12 +39,21 @@ async function main() {
   }
   const modules = loadModules(process.env.BITPULSE_SOURCE_DIR);
   const catalog = candidateCatalog(modules.Strategy);
-  const batch = nextSearch({ ...state, phase: state.phase }, catalog, MAX_TRIALS_PER_RUN);
+  const batch = nextSearch({ ...state, phase: state.phase }, catalog, MAX_TRIALS_PER_RUN, state.performance || []);
   const records = [...state.leaderboard];
+  const performance = Array.isArray(state.performance) ? state.performance.map((x) => ({ ...x })) : [];
   let completed = 0;
   for (const spec of batch.candidates) {
     const result = evaluateCandidate(modules, history.candles, spec);
     if (result) records.push(result);
+    const ids = spec.components ? spec.components.map((x) => x.id) : [spec.id];
+    for (const id of ids) {
+      let aggregate = performance.find((x) => x.id === id);
+      if (!aggregate) { aggregate = { id, count: 0, meanScore: 0 }; performance.push(aggregate); }
+      const score = result ? result._trainReturn - 0.5 * result._trainDrawdown : -50;
+      aggregate.meanScore = Math.max(-50, Math.min(50, (aggregate.meanScore * aggregate.count + score) / (aggregate.count + 1)));
+      aggregate.count = Math.min(1000000, aggregate.count + 1);
+    }
     completed++;
   }
   // Sorting is by in-sample objective only; OOS is diagnostic and never the optimizer objective.
@@ -64,6 +73,8 @@ async function main() {
     stageTrials: batch.stageTrials,
     testedKeys: batch.testedKeys,
     singleCoverage: batch.singleCoverage,
+    // Private only: in-sample aggregate score by component; never included in publicSnapshot.
+    performance: performance.slice(-catalog.length),
     leaderboard,
     candles: history.candles,
     history: { start: history.start, end: history.end, years: history.years, fetchedAt: history.fetchedAt },

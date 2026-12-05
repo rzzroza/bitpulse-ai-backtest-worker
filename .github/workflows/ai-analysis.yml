@@ -1,0 +1,78 @@
+name: Scheduled AI Backtest Analysis
+
+on:
+  workflow_run:
+    workflows: ['Bounded AI Backtest']
+    types: [completed]
+  schedule:
+    - cron: '47 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: bitpulse-ai-analysis
+  cancel-in-progress: false
+
+jobs:
+  analyze:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout public worker repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+
+      - name: Test bounded analysis code
+        run: python3 -m unittest discover -s test -p 'test_*.py'
+
+      - name: Check for a new validated snapshot
+        id: check
+        run: python3 scripts/generate-analysis.py --check --output "$GITHUB_OUTPUT"
+
+      - name: Install Ollama CPU runtime
+        if: steps.check.outputs.needs_update == 'true'
+        run: curl -fsSL https://ollama.com/install.sh | sh
+
+      - name: Start local Ollama and download the small multilingual model
+        if: steps.check.outputs.needs_update == 'true'
+        env:
+          OLLAMA_HOST: 127.0.0.1:11434
+          OLLAMA_NUM_PARALLEL: '1'
+          OLLAMA_MAX_LOADED_MODELS: '1'
+        run: |
+          ollama serve > /tmp/ollama.log 2>&1 &
+          for attempt in $(seq 1 60); do
+            if curl --silent --fail http://127.0.0.1:11434/api/tags >/dev/null; then break; fi
+            sleep 2
+          done
+          curl --silent --fail http://127.0.0.1:11434/api/tags >/dev/null
+          ollama pull qwen3:0.6b
+
+      - name: Generate and validate the Indonesian report
+        if: steps.check.outputs.needs_update == 'true'
+        env:
+          OLLAMA_URL: http://127.0.0.1:11434/api/generate
+        run: python3 scripts/generate-analysis.py
+
+      - name: Publish the validated report
+        if: steps.check.outputs.needs_update == 'true'
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          value = json.loads(Path('public/ai-analysis.json').read_text(encoding='utf-8'))
+          assert value.get('schemaVersion') == 1 and value.get('status') == 'ready'
+          assert value.get('model') == 'Qwen3-0.6B'
+          assert len(value.get('summary', '')) <= 500
+          assert 1 <= len(value.get('observations', [])) <= 3
+          assert 1 <= len(value.get('nextExperiments', [])) <= 3
+          assert len(value.get('caution', '')) <= 350
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add public/ai-analysis.json
+          if git diff --cached --quiet; then echo 'AI report did not change'; else git commit -m 'chore: publish scheduled AI backtest analysis'; git push origin HEAD:main; fi

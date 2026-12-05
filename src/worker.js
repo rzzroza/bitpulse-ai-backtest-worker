@@ -126,16 +126,38 @@ function randomConfig(Strategy, id, random) {
   return Strategy.validateSpec({ family: 'single', id, config }).valid ? config : defaults;
 }
 
-function createCandidate(family, catalog, random) {
+function createCandidate(family, catalog, random, performance = []) {
   if (family === 'single') {
-    const item = catalog[Math.floor(random() * catalog.length)];
+    const item = weightedItem(catalog, random, performance);
     return item ? { family: 'single', id: item.id, config: randomConfig(catalog.strategy, item.id, random) } : null;
   }
   const count = family === 'double' ? 2 : 3;
   if (catalog.length < count) return null;
   const chosen = new Set();
-  while (chosen.size < count) chosen.add(catalog[Math.floor(random() * catalog.length)].id);
+  while (chosen.size < count) {
+    const available = catalog.filter((item) => !chosen.has(item.id));
+    chosen.add(weightedItem(available, random, performance).id);
+  }
   return { family, operator: random() < 0.5 ? 'and' : 'or', components: [...chosen].sort().map((id) => ({ id, config: randomConfig(catalog.strategy, id, random) })) };
+}
+
+// Private aggregates are keyed only by component id. Weight floor preserves exploration.
+function componentWeight(id, performance = []) {
+  const item = Array.isArray(performance) ? performance.find((x) => x && x.id === id) : null;
+  if (!item || !Number.isFinite(item.meanScore) || !Number.isFinite(item.count) || item.count <= 0) return 1;
+  const quality = Math.max(-50, Math.min(50, item.meanScore));
+  const confidence = item.count / (item.count + 3);
+  return Math.max(0.2, Math.min(3, 1 + Math.tanh(quality / 25) * confidence));
+}
+
+function weightedItem(items, random, performance) {
+  const weights = items.map((item) => componentWeight(item.id, performance));
+  let target = random() * weights.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < items.length; i++) {
+    target -= weights[i];
+    if (target < 0) return items[i];
+  }
+  return items.at(-1);
 }
 
 function backtestRange({ Strategy, Report, Engine, candles, spec, startIndex, endExclusive, feePct = 0.1, slippagePct = 0.05 }) {
@@ -183,7 +205,7 @@ function evaluateCandidate(modules, candles, spec) {
   return { key: stableHash(spec), spec, name: Strategy.describeSpec(spec).name.slice(0, 180), returnPct: full.returnPct, benchmarkPct: full.benchmarkPct, maxDrawdownPct: full.maxDrawdownPct, outOfSamplePct: oos.returnPct, trades: full.trades, score: Math.max(-1e6, Math.min(1e6, score)), _trainReturn: is.returnPct, _trainDrawdown: is.maxDrawdownPct };
 }
 
-function nextSearch(state, catalog, trials = MAX_TRIALS_PER_RUN) {
+function nextSearch(state, catalog, trials = MAX_TRIALS_PER_RUN, performance = []) {
   const phases = ['single', 'double', 'triple'];
   const phase = phases.includes(state.phase) ? state.phase : 'single';
   const tested = new Set(state.testedKeys || []);
@@ -202,10 +224,10 @@ function nextSearch(state, catalog, trials = MAX_TRIALS_PER_RUN) {
     if (phase === 'single') {
       const remaining = catalog.filter((item) => !singleCoverage.has(item.id));
       if (remaining.length) {
-        const item = remaining[Math.floor(random() * remaining.length)];
+        const item = weightedItem(remaining, random, performance);
         candidate = { family: 'single', id: item.id, config: { ...item.config } };
-      } else candidate = createCandidate(phase, catalog, random);
-    } else candidate = createCandidate(phase, catalog, random);
+      } else candidate = createCandidate(phase, catalog, random, performance);
+    } else candidate = createCandidate(phase, catalog, random, performance);
     if (!candidate) break;
     const key = stableHash(candidate);
     if (tested.has(key)) continue;

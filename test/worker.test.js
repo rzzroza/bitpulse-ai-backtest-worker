@@ -68,6 +68,33 @@ test('seeded search is reproducible, unique per batch, and bounded', () => {
   assert.equal(nextSearch({ phase: 'triple', stageTrials: 1023, rngState: 9, testedKeys: [] }, catalog, 16).phase, 'single');
 });
 
+test('adaptive sampling is deterministic for the same seed and private performance state', () => {
+  const catalog = ['a', 'b', 'c', 'd'].map((id) => ({ id, config: {} }));
+  Object.defineProperty(catalog, 'strategy', { value: { indicators: { getDefinition: () => ({ fields: [] }), getDefaultConfig: () => ({}) }, validateSpec: () => ({ valid: true }) } });
+  const state = { phase: 'double', rngState: 77, testedKeys: [] };
+  const performance = [{ id: 'a', count: 10, meanScore: 40 }, { id: 'b', count: 10, meanScore: -40 }];
+  assert.deepEqual(nextSearch(state, catalog, 12, performance), nextSearch(state, catalog, 12, performance));
+});
+
+test('poor/failed components are downweighted, promising components matter, and exploration remains', () => {
+  const catalog = ['a', 'b', 'c', 'd'].map((id) => ({ id, config: {} }));
+  Object.defineProperty(catalog, 'strategy', { value: { indicators: { getDefinition: () => ({ fields: [] }), getDefaultConfig: () => ({}) }, validateSpec: () => ({ valid: true }) } });
+  const perf = [{ id: 'a', count: 100, meanScore: 50 }, { id: 'b', count: 100, meanScore: -50 }];
+  const outcomes = { a: 0, b: 0, c: 0, d: 0 };
+  for (let seed = 1; seed <= 250; seed++) for (const item of nextSearch({ phase: 'double', rngState: seed, testedKeys: [] }, catalog, 1, perf).candidates[0].components) outcomes[item.id]++;
+  assert.ok(outcomes.a > outcomes.b, JSON.stringify(outcomes));
+  assert.ok(outcomes.b > 0 && outcomes.c > 0 && outcomes.d > 0, JSON.stringify(outcomes));
+});
+
+test('adaptive sampler bounds quota and safely ignores invalid performance records', () => {
+  const catalog = ['a', 'b', 'c'].map((id) => ({ id, config: {} }));
+  Object.defineProperty(catalog, 'strategy', { value: { indicators: { getDefinition: () => ({ fields: [] }), getDefaultConfig: () => ({}) }, getDefaultConfig: () => ({}), validateSpec: () => ({ valid: true }) } });
+  const state = { phase: 'double', rngState: 123, testedKeys: [] };
+  assert.ok(nextSearch(state, catalog, 999, [{ id: 'a', count: Infinity, meanScore: NaN }]).candidates.length <= MAX_TRIALS_PER_RUN);
+  assert.doesNotThrow(() => nextSearch(state, catalog, -1, null));
+  assert.doesNotThrow(() => nextSearch(state, catalog, 2, [{ id: 'a', count: -1, meanScore: Infinity }]));
+});
+
 test('Single stage covers every supported runtime indicator before composing pairs', () => {
   const modules = loadModules(sourceDir);
   const catalog = candidateCatalog(modules.Strategy);
