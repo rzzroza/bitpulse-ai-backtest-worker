@@ -17,6 +17,7 @@ REPORT_PATH = ROOT / "public" / "ai-analysis.json"
 MODEL = "qwen3:0.6b"
 SCHEMA = {
     "type": "object",
+    "additionalProperties": False,
     "properties": {
         "summary": {"type": "string"},
         "observations": {"type": "array", "items": {"type": "string"}},
@@ -112,34 +113,48 @@ def get_completion(payload):
         "menyebut kandidat terbaik sebagai strategi terbaik universal. Sebutkan perbandingan "
         "dengan buy-and-hold hanya bila angka yang diberikan mendukungnya. OOS yang dipantau "
         "berulang bukan validasi independen.\n"
+        "Kembalikan hanya satu objek JSON valid sesuai skema, tanpa markdown atau teks lain. "
         "Buat satu summary (maksimal 500 karakter), 1-3 observations dari metrik, 1-3 "
         "nextExperiments yang bisa diuji worker, dan satu caution (maksimal 350 karakter). "
         "Eksperimen harus menyarankan pengujian yang terukur, bukan order atau leverage. Jangan "
         "gunakan markdown.\nDATA_JSON:\n"
         + json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     )
-    request_body = json.dumps(
-        {
-            "model": MODEL,
-            "prompt": prompt,
-            "stream": False,
-            "format": SCHEMA,
-            "options": {"temperature": 0.2, "num_predict": 360, "num_ctx": 4096, "seed": 20261204},
-            "keep_alive": 0,
-        },
-        ensure_ascii=False,
-    ).encode("utf-8")
-    request = urllib.request.Request(
-        os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434/api/generate"),
-        data=request_body,
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    with urllib.request.urlopen(request, timeout=720) as response:
-        result = json.loads(response.read(2 * 1024 * 1024).decode("utf-8"))
-    if not isinstance(result.get("response"), str):
-        raise ValueError("Model tidak mengembalikan teks laporan.")
-    content = json.loads(result["response"])
+    endpoint = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434/api/generate")
+    content = None
+    for attempt in range(2):
+        request_body = json.dumps(
+            {
+                "model": MODEL,
+                "prompt": prompt,
+                "stream": False,
+                "format": SCHEMA,
+                "options": {
+                    "temperature": 0.1,
+                    "num_predict": 720,
+                    "num_ctx": 4096,
+                    "seed": 20261204 + attempt,
+                },
+                "keep_alive": 0,
+            },
+            ensure_ascii=False,
+        ).encode("utf-8")
+        request = urllib.request.Request(
+            endpoint,
+            data=request_body,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(request, timeout=720) as response:
+            result = json.loads(response.read(2 * 1024 * 1024).decode("utf-8"))
+        if not isinstance(result.get("response"), str):
+            raise ValueError("Model tidak mengembalikan teks laporan.")
+        try:
+            content = json.loads(result["response"])
+            break
+        except json.JSONDecodeError:
+            if attempt == 1:
+                raise ValueError("Model gagal menghasilkan JSON valid setelah satu percobaan ulang.")
     if not isinstance(content, dict):
         raise ValueError("Struktur keluaran model bukan objek JSON.")
     summary = bounded(content.get("summary"), 500)

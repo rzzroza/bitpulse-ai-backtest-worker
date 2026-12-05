@@ -127,6 +127,39 @@ class AnalysisTests(unittest.TestCase):
         self.assertEqual(body["format"]["type"], "object")
         self.assertEqual(result["observations"], ["Return strategi di bawah benchmark."])
 
+    def test_retries_once_when_model_returns_truncated_json(self):
+        valid = json.dumps(
+            {
+                "response": json.dumps(
+                    {
+                        "summary": "Benchmark unggul pada periode ini.",
+                        "observations": ["Return strategi di bawah benchmark."],
+                        "nextExperiments": ["Uji periode lain."],
+                        "caution": "Bukan jaminan hasil mendatang.",
+                    }
+                )
+            }
+        ).encode()
+
+        class Response(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                self.close()
+
+        with patch.object(
+            analysis.urllib.request,
+            "urlopen",
+            side_effect=[Response(json.dumps({"response": '{"summary":"cut'}).encode()), Response(valid)],
+        ) as urlopen:
+            result = analysis.get_completion({"data": "public only"})
+        self.assertEqual(urlopen.call_count, 2)
+        second_body = json.loads(urlopen.call_args_list[1].args[0].data)
+        self.assertEqual(second_body["options"]["num_predict"], 720)
+        self.assertFalse(second_body["format"]["additionalProperties"])
+        self.assertEqual(result["summary"], "Benchmark unggul pada periode ini.")
+
 
 if __name__ == "__main__":
     unittest.main()
