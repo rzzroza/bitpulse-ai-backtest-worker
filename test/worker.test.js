@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const {
   YEAR_MS, MAX_REQUESTS_PER_RUN, MAX_TRIALS_PER_RUN, validateCandle, validateCoverage,
   acquireHistory, seededRandom, stableHash, loadModules, candidateCatalog, nextSearch,
-  publicSnapshot, evaluateCandidate, backtestRange,
+  publicSnapshot, evaluateCandidate, evaluateCandidateDetailed, publicCandidateRecord, backtestRange,
 } = require('../src/worker.js');
 const sourceDir = process.env.BITPULSE_SOURCE_DIR || '../../BitPluse/src';
 const start = Date.UTC(2018, 0, 1);
@@ -48,7 +48,7 @@ test('MEXC acquisition observes per-run request cap and serial cadence', async (
   await assert.rejects(acquireHistory({ prior: [], now, fetchImpl, maxRequests: 1, delay: async () => {} }), /Batas request/);
   assert.equal(calls, 1);
   await assert.rejects(acquireHistory({ prior, now, fetchImpl, maxRequests: MAX_REQUESTS_PER_RUN + 1 }), /invalid/);
-  assert.ok(MAX_TRIALS_PER_RUN <= 20);
+  assert.equal(MAX_TRIALS_PER_RUN, 24);
 });
 
 test('seeded search is reproducible, unique per batch, and bounded', () => {
@@ -135,6 +135,37 @@ test('strategy signals are causal and BitPulse runtime is used without future ba
   assert.deepEqual(actual.exit.slice(0, 400), expected.exit);
   const result = evaluateCandidate(modules, full, spec);
   assert.ok(result && Number.isFinite(result.outOfSamplePct));
+});
+
+test('candidate detail retains computable below-minimum metrics while legacy evaluator ranks only qualified', () => {
+  const modules = loadModules(sourceDir);
+  const result = evaluateCandidateDetailed(modules, candles(800), { family: 'single', id: 'ema', config: { fast: 8, slow: 21 } });
+  assert.ok(['qualified', 'below_minimum_trades'].includes(result.status));
+  assert.ok(result.result && Number.isFinite(result.result.trades));
+  if (result.status === 'below_minimum_trades') assert.equal(evaluateCandidate(modules, candles(800), result.result.spec), null);
+});
+
+test('public trial candidate uses whitelist and excludes raw/private data', () => {
+  const modules = loadModules(sourceDir);
+  const spec = { family: 'single', id: 'ema', config: { fast: 8, slow: 21 }, privateCheckpoint: 'do-not-publish' };
+  const record = publicCandidateRecord(modules, spec, { status: 'not_computable', reason: 'bad spec', result: null });
+  assert.deepEqual(Object.keys(record).sort(), ['id', 'family', 'name', 'configuration', 'status', 'reason', 'returnPct', 'benchmarkPct', 'maxDrawdownPct', 'outOfSamplePct', 'score', 'trades'].sort());
+  assert.match(record.id, /^[a-f0-9]{64}$/);
+  assert.equal(record.configuration.privateCheckpoint, undefined);
+  assert.equal(record.returnPct, null);
+  assert.equal(JSON.stringify(record).includes('candles'), false);
+  assert.equal(JSON.stringify(record).includes('checkpoint'), false);
+});
+
+test('batch cap is exact and public snapshot excludes non-qualified candidates', () => {
+  assert.equal(MAX_TRIALS_PER_RUN, 24);
+  const modules = loadModules(sourceDir), catalog = candidateCatalog(modules.Strategy);
+  assert.equal(nextSearch({ phase: 'triple', rngState: 9, testedKeys: [] }, catalog, 100).candidates.length, 24);
+  const snapshot = publicSnapshot({ state: { phase: 'single' }, leaderboard: [
+    { spec: { family: 'single' }, name: 'no', eligible: false, score: 10 },
+    { spec: { family: 'single' }, name: 'yes', eligible: true, returnPct: 1, benchmarkPct: 1, maxDrawdownPct: 1, outOfSamplePct: 1, trades: 8, score: 1 },
+  ] });
+  assert.deepEqual(snapshot.leaderboard.map((x) => x.name), ['yes']);
 });
 
 test('Buy & Hold benchmark uses the same start date for strategies with different warm-ups', () => {

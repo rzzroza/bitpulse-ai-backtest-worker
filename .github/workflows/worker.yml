@@ -3,7 +3,7 @@ name: Bounded AI Backtest
 on:
   workflow_dispatch:
   schedule:
-    - cron: '17 3 * * *'
+    - cron: '17 3,15 * * *'
 
 permissions:
   contents: write
@@ -60,7 +60,9 @@ jobs:
       - name: Publish validated public snapshot
         run: |
           node -e "const s=require('./public/summary.json'); if(s.schemaVersion!==1 || !['running','scheduled','paused'].includes(s.status) || s.leaderboard.length>10) process.exit(1); if(s.leaderboard.length && (!s.coverage?.complete || s.coverage.historyYears<5)) process.exit(2)"
+          node -e "const fs=require('fs'); const d='public/trials'; const i=JSON.parse(fs.readFileSync(d+'/index.json')); if(i.schemaVersion!==1 || !Array.isArray(i.batches) || i.totalCandidates!==i.batches.reduce((n,b)=>n+b.candidateCount,0)) process.exit(1); for(const b of i.batches){const x=JSON.parse(fs.readFileSync(d+'/'+b.file)); if(x.schemaVersion!==1 || x.batchId!==b.batchId || x.candidateCount!==x.candidates.length || x.qualifiedCount!==x.candidates.filter(c=>c.status==='qualified').length || x.candidates.some(c=>Object.keys(c).sort().join(',')!=='benchmarkPct,configuration,family,id,maxDrawdownPct,name,outOfSamplePct,reason,returnPct,score,status,trades' || !/^[a-f0-9]{64}$/.test(c.id) || !['qualified','below_minimum_trades','not_computable'].includes(c.status))) process.exit(2)}"
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add public/summary.json
+          git add public/trials/*.json
           if git diff --cached --quiet; then echo 'No public snapshot change'; else git commit -m "chore: publish validated AI backtest summary"; git push origin HEAD:main; fi
